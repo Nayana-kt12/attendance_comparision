@@ -179,10 +179,29 @@ def display_mantra(raw_time, def_records):
     if not raw_time:
         return ""
 
-    if def_records:
-        return "DEF - " + raw_time
+    values = raw_time.split(", ")
+    def_counts = defaultdict(int)
+    for def_time in def_records:
+        def_counts[str(def_time).strip()] += 1
 
-    return raw_time
+    for index in range(len(values) - 1, -1, -1):
+        punch_time = values[index].strip()
+        if def_counts[punch_time]:
+            values[index] = "DEF - " + punch_time
+            def_counts[punch_time] -= 1
+
+    return ", ".join(values)
+
+
+def split_def_punches(def_records):
+    def_in = []
+    def_out = []
+    for index, punch_time in enumerate(def_records):
+        if index % 2 == 0:
+            def_in.append(punch_time)
+        else:
+            def_out.append(punch_time)
+    return def_in, def_out
 
 
 def apply_comparison_color(
@@ -368,27 +387,11 @@ def generate_excel(
         for punches in employees.values():
 
             if punches.def_records:
-
-                # Clear normal Mantra IN and OUT records.
-
-                punches.mantra_in.clear()
-                punches.mantra_out.clear()
-
-                # Alternate DEF records:
-                # First -> IN
-                # Second -> OUT
-                # Third -> IN
-                # Fourth -> OUT
-
-                for index, def_time in enumerate(
+                def_in, def_out = split_def_punches(
                     punches.def_records
-                ):
-
-                    if index % 2 == 0:
-                        punches.mantra_in.append(def_time)
-
-                    else:
-                        punches.mantra_out.append(def_time)
+                )
+                punches.mantra_in.extend(def_in)
+                punches.mantra_out.extend(def_out)
 
     # -----------------------------------------------------
     # GET COMMON EMPLOYEE LIST
@@ -549,15 +552,16 @@ def generate_excel(
                 punches.def_records
                 if punches else []
             )
+            def_in, def_out = split_def_punches(def_records)
 
             mantra_in_display = display_mantra(
                 mantra_in_raw,
-                def_records
+                def_in
             )
 
             mantra_out_display = display_mantra(
                 mantra_out_raw,
-                def_records
+                def_out
             )
 
             # Create punch cells.

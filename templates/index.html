@@ -24,7 +24,7 @@
         }
 
         main {
-            width: min(100%, 760px);
+            width: min(100%, 1100px);
             margin: 0 auto;
         }
 
@@ -82,7 +82,7 @@
             font-weight: 650;
         }
 
-        input, select {
+        select, input {
             width: 100%;
             min-height: 46px;
             padding: 10px 12px;
@@ -98,15 +98,9 @@
             outline: 3px solid rgba(57, 115, 198, .14);
         }
 
-        select:disabled, button:disabled {
+        select:disabled {
             cursor: not-allowed;
             opacity: .58;
-        }
-
-        .divider {
-            height: 1px;
-            margin: 26px 0 22px;
-            background: #e8edf4;
         }
 
         .hint {
@@ -140,12 +134,31 @@
             font: inherit;
             font-weight: 700;
             cursor: pointer;
-            transition: background .15s ease, transform .15s ease;
         }
 
-        button:not(:disabled):hover {
-            background: #194f9a;
-            transform: translateY(-1px);
+        button:disabled {
+            cursor: not-allowed;
+            opacity: .58;
+        }
+
+        button:not(:disabled):hover { background: #194f9a; }
+
+        .results { margin-top: 24px; }
+
+        .results h2, .results h3 {
+            color: #273d5f;
+        }
+
+        .analysis-text {
+            white-space: pre-wrap;
+            line-height: 1.6;
+        }
+
+        .mismatch-total {
+            margin: 14px 0;
+            color: #122443;
+            font-size: 22px;
+            font-weight: 700;
         }
 
         @media (max-width: 560px) {
@@ -160,11 +173,10 @@
         <p class="eyebrow">Attendance tools</p>
         <h1>Attendance comparison</h1>
         <p class="intro">
-            Select a plant and date range to compare Mantra punches with Lumax
-            attendance, then download the Excel report.
+            Select a plant and its mapped Mantra and Lumax codes.
         </p>
 
-        <form class="card" id="report-form">
+        <div class="card" id="plant-selection">
             <p class="section-title">Plant selection</p>
             <div class="error" id="error-message" role="alert"></div>
             <div class="grid">
@@ -186,36 +198,47 @@
                         <option value="">Select a plant code first</option>
                     </select>
                 </div>
-            </div>
-
-            <div class="divider"></div>
-            <p class="section-title">Report date range</p>
-            <div class="grid">
                 <div class="field">
-                    <label for="from-date">From date</label>
-                    <input id="from-date" name="from_date" type="date" required>
-                    <p class="hint">Format: YYYY-MM-DD</p>
+                    <label for="range-from-date">From date</label>
+                    <input id="range-from-date" name="from_date" type="date" required>
                 </div>
                 <div class="field">
-                    <label for="to-date">To date</label>
-                    <input id="to-date" name="to_date" type="date" required>
-                    <p class="hint">Format: YYYY-MM-DD</p>
+                    <label for="range-to-date">To date</label>
+                    <input id="range-to-date" name="to_date" type="date" required>
                 </div>
             </div>
-            <button type="submit" id="download-button" disabled>
-                Download Excel report
+            <button type="button" id="analyze-button" disabled>
+                AI Analysis for mismatch
             </button>
-        </form>
+        </div>
+
+        <section class="card results" id="analysis-results" aria-live="polite" hidden>
+            <h2>Comparison results</h2>
+            <p id="comparison-summary"></p>
+            <p class="mismatch-total" id="mismatch-total"></p>
+            <h3>Claude analysis</h3>
+            <p class="analysis-text" id="analysis-text"></p>
+            <p class="analysis-text" id="overall-reasons"></p>
+            <p class="analysis-text" id="overall-actions"></p>
+        </section>
     </main>
 
     <script>
-        const form = document.getElementById("report-form");
         const plantCodeSelect = document.getElementById("plant-code");
         const companyCodeSelect = document.getElementById("company-code");
         const plantIdSelect = document.getElementById("plant-id");
-        const downloadButton = document.getElementById("download-button");
         const errorMessage = document.getElementById("error-message");
+        const analyzeButton = document.getElementById("analyze-button");
+        const resultsPanel = document.getElementById("analysis-results");
+        const comparisonSummary = document.getElementById("comparison-summary");
+        const mismatchTotal = document.getElementById("mismatch-total");
+        const analysisText = document.getElementById("analysis-text");
+        const rangeFromDate = document.getElementById("range-from-date");
+        const rangeToDate = document.getElementById("range-to-date");
+        const overallReasons = document.getElementById("overall-reasons");
+        const overallActions = document.getElementById("overall-actions");
         let plantMappings = [];
+        let analysisInProgress = false;
 
         function showError(message) {
             errorMessage.textContent = message;
@@ -225,6 +248,44 @@
         function clearError() {
             errorMessage.textContent = "";
             errorMessage.classList.remove("visible");
+        }
+
+        function resetResults() {
+            resultsPanel.hidden = true;
+        }
+
+        function updateAnalyzeButton() {
+            const selectionReady = Boolean(
+                plantCodeSelect.value
+                && companyCodeSelect.value
+                && plantIdSelect.value
+                && rangeFromDate.value
+                && rangeToDate.value
+            );
+            analyzeButton.disabled = analysisInProgress || !selectionReady;
+        }
+
+        function renderResults(data) {
+            resultsPanel.hidden = false;
+            comparisonSummary.textContent =
+                `${data.from_date} to ${data.to_date}: `
+                + `${data.source_counts.mantra} Pravesh and `
+                + `${data.source_counts.lumax} Lumax records scanned.`;
+            mismatchTotal.textContent =
+                `Total mismatch records: ${data.mismatch_count}`;
+            analysisText.textContent = data.analysis
+                ? data.analysis.text
+                : data.error || "AI analysis is unavailable.";
+            const reasons = data.analysis && data.analysis.common_reasons || [];
+            const actions = data.analysis && data.analysis.recommended_actions || [];
+            overallReasons.hidden = reasons.length === 0;
+            overallActions.hidden = actions.length === 0;
+            overallReasons.textContent = reasons.length
+                ? `Common reasons: ${reasons.join("; ")}`
+                : "";
+            overallActions.textContent = actions.length
+                ? `Suggested actions: ${actions.join("; ")}`
+                : "";
         }
 
         function setOptions(select, values, placeholder, selectedValue = "") {
@@ -281,10 +342,11 @@
 
         plantCodeSelect.addEventListener("change", async () => {
             clearError();
+            resetResults();
             plantMappings = [];
             setOptions(companyCodeSelect, [], "Loading Mantra codes...");
             setOptions(plantIdSelect, [], "Loading Lumax plant IDs...");
-            downloadButton.disabled = true;
+            updateAnalyzeButton();
             if (!plantCodeSelect.value) return;
 
             try {
@@ -295,69 +357,87 @@
                 const data = await response.json();
                 if (!response.ok) throw new Error(data.error || "Could not load plant mappings.");
                 plantMappings = data;
-                const companyCodes = data
-                    .filter(row => row.mantra_company_code !== null)
-                    .map(row => row.mantra_company_code);
-                const plantIds = data.map(row => row.lumax_plant_id);
+                const uniqueMappings = new Map();
+                for (const row of data) {
+                    if (row.mantra_company_code === null) continue;
+                    const key = `${row.mantra_company_code}|${row.lumax_plant_id}`;
+                    if (!uniqueMappings.has(key)) uniqueMappings.set(key, row);
+                }
+                const validMappings = [...uniqueMappings.values()];
+                const companyCodes = validMappings.map(
+                    row => row.mantra_company_code
+                );
+                const plantIds = validMappings.map(row => row.lumax_plant_id);
                 setOptions(companyCodeSelect, companyCodes, "Select a Mantra company code");
                 setOptions(plantIdSelect, plantIds, "Select a Lumax plant ID");
+                if (validMappings.length === 1) {
+                    companyCodeSelect.value = String(
+                        validMappings[0].mantra_company_code
+                    );
+                    plantIdSelect.value = String(validMappings[0].lumax_plant_id);
+                }
                 if (data.length === 0 || companyCodes.length === 0) {
                     showError("This plant code has no Mantra company-code mapping.");
                 }
+                updateAnalyzeButton();
             } catch (error) {
                 showError(error.message);
+                updateAnalyzeButton();
             }
         });
 
-        companyCodeSelect.addEventListener("change", updatePlantIds);
-        plantIdSelect.addEventListener("change", updateCompanyCodes);
-
-        form.addEventListener("change", () => {
+        companyCodeSelect.addEventListener("change", () => {
             clearError();
-            const datesValid = form.elements.from_date.value
-                && form.elements.to_date.value
-                && form.elements.to_date.value >= form.elements.from_date.value;
-            downloadButton.disabled = !(
-                plantCodeSelect.value
-                && companyCodeSelect.value
-                && plantIdSelect.value
-                && datesValid
-            );
+            resetResults();
+            updatePlantIds();
+            updateAnalyzeButton();
+        });
+        plantIdSelect.addEventListener("change", () => {
+            clearError();
+            resetResults();
+            updateCompanyCodes();
+            updateAnalyzeButton();
         });
 
-        form.addEventListener("submit", async event => {
-            event.preventDefault();
+        async function runComparison() {
+            if (analysisInProgress) return;
             clearError();
-            downloadButton.disabled = true;
-            downloadButton.textContent = "Generating report...";
-            try {
-                const response = await fetch("/generate", {
-                    method: "POST",
-                    body: new FormData(form)
-                });
-                if (!response.ok) {
-                    const data = await response.json();
-                    throw new Error(data.error || "Report generation failed.");
-                }
+            analysisInProgress = true;
+            analyzeButton.textContent = "Checking databases...";
+            updateAnalyzeButton();
 
-                const blob = await response.blob();
-                const disposition = response.headers.get("Content-Disposition") || "";
-                const filename = disposition.match(/filename="?([^";]+)"?/i);
-                const link = document.createElement("a");
-                const objectUrl = URL.createObjectURL(blob);
-                link.href = objectUrl;
-                link.download = filename ? filename[1] : "attendance-report.xlsx";
-                document.body.append(link);
-                link.click();
-                link.remove();
-                setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+            try {
+                const response = await fetch("/api/analyze-attendance", {
+                    method: "POST",
+                    headers: {"Content-Type": "application/json"},
+                    body: JSON.stringify({
+                        plant_code: plantCodeSelect.value,
+                        company_code: companyCodeSelect.value,
+                        plant_id: plantIdSelect.value,
+                        from_date: rangeFromDate.value,
+                        to_date: rangeToDate.value
+                    })
+                });
+                const data = await response.json();
+                if (data.mismatch_count !== undefined) renderResults(data);
+                if (!response.ok) throw new Error(data.error || "Attendance analysis failed.");
             } catch (error) {
                 showError(error.message);
             } finally {
-                downloadButton.textContent = "Download Excel report";
-                downloadButton.disabled = false;
+                analysisInProgress = false;
+                analyzeButton.textContent = "AI Analysis for mismatch";
+                updateAnalyzeButton();
             }
-        });
+        }
+
+        analyzeButton.addEventListener("click", runComparison);
+        for (const control of [rangeFromDate, rangeToDate]) {
+            control.addEventListener("change", () => {
+                clearError();
+                resetResults();
+                updateAnalyzeButton();
+            });
+        }
 
         loadPlantCodes();
     </script>

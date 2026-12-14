@@ -1,91 +1,127 @@
-# Attendance Comparison – Python Conversion
+# Attendance Comparison and AI Sync Mismatch Analyzer
 
-This project converts the uploaded Java attendance comparison program into Python.
+This project compares attendance records from Pravesh (SQL Server) and Lumax
+(PostgreSQL) for a user-selected date range. It displays the total mismatch
+record count and sends aggregate mismatch evidence to AWS Bedrock Claude for a
+range-wide summary and recommendations.
 
-## Java-to-Python mapping
+## Important behavior
 
-| Java source | Python replacement |
-|---|---|
-| `Attendance.java` | `attendance.py` |
-| `DBConnection.java` | `db_connection.py` |
-| `MantraDataAccessObject.java` | `mantra_data_access_object.py` |
-| `LumaxDataAccessObject.java` | `lumax_data_access_object.py` |
-| `ComparisonService.java` | `comparison_service.py` |
-| `ExcelReport.java` (including `EmployeePunches`) | `excel_report.py` |
-| Java `main()` | `main.py` |
+- Both dates are required. The dashboard reads and compares records only
+  inside the selected date range; it does not fetch a 90-day historical window.
+- The dashboard displays the total number of mismatch records for that range,
+  not individual mismatch rows or employee/date/type filters.
+- Bedrock receives aggregate counts and returns a range-wide summary,
+  possible reasons, and recommended actions. Individual employee records are
+  not sent for analysis.
+- The application does not execute INSERT, UPDATE, DELETE, or DDL statements
+  against Pravesh or Lumax. Use database accounts with SELECT-only privileges
+  for additional enforcement.
+- The existing comparison, employee matching, Lumax 5h30 adjustment, and DEF
+  punch handling have been retained.
 
-## 1. Requirements
+## Synchronization-update limitation
+
+The supplied attendance tables do not expose a record modification timestamp,
+and this project does not currently read sync-job logs or audit history.
+Therefore, Claude cannot prove that a record was changed while synchronization
+was running. It may identify that as a hypothesis only when the observed
+aggregate mismatch patterns make it plausible, and it will recommend checking
+sync logs or adding a separate read-only source of sync timestamps.
+
+## 1. Requirements and installation
 
 - Python 3.10+
-- Network access from the machine running Python to both database servers
-- SQL Server ODBC driver installed (ODBC Driver 18 for SQL Server is the default)
-- Database accounts with permission to read the queried tables
+- Network access from the application host to both databases
+- ODBC Driver 18 for SQL Server (or the configured driver)
+- AWS credentials with permission to invoke the selected Bedrock model
 
-Install dependencies:
-
-```bash
+```powershell
 python -m venv .venv
-# Windows:
-.venv\\Scripts\\activate
-# Linux/macOS:
-source .venv/bin/activate
-
+.venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-## 2. Configure database credentials
+## 2. Configure credentials
 
-Copy `.env.example` to `.env` and fill in the actual usernames/passwords.
+Copy `.env.example` to `.env`, then set the database and AWS values. Do not
+commit `.env` or share it in project archives.
 
-The program intentionally does not hard-code database passwords. The Java source contained credentials; because source code can be shared or committed, rotate those database passwords if they are real and keep the replacements only in `.env` or environment variables.
+```text
+MANTRA_DB_HOST=...
+MANTRA_DB_PORT=...
+MANTRA_DB_NAME=...
+MANTRA_DB_USER=...
+MANTRA_DB_PASSWORD=...
+MANTRA_ODBC_DRIVER=ODBC Driver 18 for SQL Server
 
-Both `main.py` and `web_app.py` load `.env` automatically.
+LUMAX_DB_HOST=...
+LUMAX_DB_PORT=5432
+LUMAX_DB_NAME=...
+LUMAX_DB_USER=...
+LUMAX_DB_PASSWORD=...
 
-Or export the variables in your operating system before running the program.
+AWS_REGION=...
+BEDROCK_MODEL_ID=...
+```
 
-## 3. Run
+The AWS SDK uses its default credential chain (environment, shared profile, or
+instance role). Ensure the chosen region/model ID are enabled for the AWS
+account and that the identity has `bedrock:InvokeModel` permission. The sample
+uses the India geo inference profile for Claude Haiku 4.5 in `ap-south-1`;
+inference profiles may route requests to other Regions within the selected
+geography. Choose a profile supported in your Region and consistent with your
+data residency requirements.
 
-### Web UI
+## 3. Run the dashboard
 
-Start the browser-based interface and open it automatically in your default browser:
-
-```bash
+```powershell
 python main.py
 ```
 
-The page is served at `http://127.0.0.1:5000`. Stop the local server with
-`Ctrl+C`. To start the server without automatically opening a browser, run
-`python web_app.py`.
+Open `http://127.0.0.1:5000`. Select the plant and its mapped Mantra and Lumax
+codes, select the From Date and To Date, then click
+**AI Analysis for mismatch**.
 
-The plant dropdown is loaded from the active
-Lumax `plant_plant` records. For each plant, `plant_plant.id` supplies the
-Lumax plant ID and `plant_plant.mons_code` supplies the Mantra company code.
-The selected pair is checked against that plant before report generation.
-Choose the date range and select **Download Excel report**.
+## 4. How date-range comparison works
 
-### Optional command-line interface
+1. Python reads attendance rows from both databases for the selected date
+   range using the existing parameterized SELECT queries.
+2. The comparison logic identifies mismatches for the selected range.
+3. The dashboard displays source record totals and the total mismatch count;
+   individual mismatch rows are not returned to the browser.
+4. Claude receives aggregate mismatch counts and produces an overall summary
+   and suggested actions for the selected range.
 
-```bash
-python cli_main.py
+## 5. What the AI can and cannot conclude
+
+Claude can summarize aggregate patterns such as missing IN/OUT punches or
+punch-time differences. It can suggest possible synchronization delay or a
+source-record update around a sync cycle when the aggregate evidence supports
+that hypothesis.
+
+Because the source does not currently provide modification timestamps or sync
+logs, the AI must not label an update-during-sync as confirmed. To prove that
+cause, provide read-only access to reliable audit timestamps, sync start/end
+times, or before/after snapshots from the synchronization process.
+
+## 6. Project files
+
+- `mantra_data_access_object.py` – Pravesh SQL Server SELECT query
+- `lumax_data_access_object.py` – Lumax PostgreSQL SELECT query and existing
+  5 hours 30 minutes conversion
+- `comparison_service.py` – date-range data retrieval
+- `attendance_mismatch.py` – existing per-employee/date mismatch logic
+- `bedrock_analyzer.py` – aggregate date-range Claude analysis
+- `web_app.py` and `templates/index.html` – date-range comparison dashboard
+- `tests/` – unit tests for comparison, snapshot tracking, Bedrock, and web routes
+
+## 7. Run tests
+
+```powershell
+python -m unittest discover -s tests -v
 ```
 
-The generated Excel file is saved under `reports/` by default.
-
-## 4. Preserved business logic
-
-- Fetches Mantra data from `TblBkpDmpTerminalData` using `EmpID`, `In_out_time`, `mode`, and `CompLocation`.
-- Fetches Lumax data from `hr_attendance` joined to `hr_employee`, filtered by plant ID.
-- Applies the same 5 hours 30 minutes adjustment to Lumax timestamps and date boundaries as the Java SQL.
-- Creates a date block for every date in the requested range, including dates with no attendance records.
-- Uses the union of employee IDs for every date block, sorted by employee ID.
-- Writes six report columns per date plus one narrow blank separator column.
-- Keeps all punch times in a single employee/date row, comma-separated.
-- Applies the original DEF rule: when DEF rows exist for an employee/date, normal Mantra IN/OUT values are replaced by alternating DEF values (first IN, second OUT).
-- Compares complete Lumax and Mantra punch lists. Both empty means no fill; equal non-empty values are green; otherwise both cells are red.
-- Freezes the worksheet above the data rows.
-
-## 5. Important notes
-
-- The Python DAOs re-raise database errors rather than silently returning an empty list. This prevents a failed database connection from looking like a successful report with zero rows.
-- The Lumax SQL retains the original timezone offset logic from the Java source. Confirm that the stored PostgreSQL timestamps are in the timezone expected by that query before production use.
-- Test first with a small date range and verify a few employee records against the original Java report.
+Tests use mocks and do not connect to the real databases or AWS Bedrock. Before
+production use, validate a few employee/date comparisons against the original
+Java output and confirm the configured DB accounts are SELECT-only.
